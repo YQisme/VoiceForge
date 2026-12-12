@@ -11,6 +11,8 @@ const localPython = fileURLToPath(new URL(
   import.meta.url,
 ))
 const python = process.env.PIPER_PYTHON || (existsSync(localPython) ? localPython : 'python3')
+const maxReferenceBytes = 10 * 1024 * 1024
+const cloneFiles = ['config.json', 'model.pth', 'vocab.json']
 export function speechApi() {
   return {
     name: 'local-speech-api',
@@ -40,25 +42,37 @@ export function speechApi() {
 
       server.httpServer?.once('listening', getWorker)
       server.httpServer?.once('close', () => worker?.child.kill())
-      server.middlewares.use('/api/synthesize', async (req, res) => {
+      async function synthesize(req, res, cloning = false) {
         if (req.method !== 'POST') return res.writeHead(405).end()
         let acquired = false
         try {
           const chunks = []
           let size = 0
-          for await (const chunk of req) {
+          const bodyLimit = cloning ? Math.ceil(maxReferenceBytes / 3) * 4 + 4096 : 4096
+          if (Number(req.headers['content-length']) > bodyLimit) return res.writeHead(413).end()
+          for await (const chunk of req.iterator({ destroyOnReturn: false })) {
             size += chunk.length
-            if (size > 4096) return res.writeHead(413).end()
+            if (size > bodyLimit) return res.writeHead(413).end()
             chunks.push(chunk)
           }
-          const { text, voice, length_scale: speed } = JSON.parse(Buffer.concat(chunks))
+          const { text, voice, length_scale: speed, reference } = JSON.parse(Buffer.concat(chunks)) ?? {}
           if (typeof text !== 'string' || !text.trim() || text.length > 200 ||
-              !voiceIds.has(voice) || !Number.isFinite(speed) || speed < 0.5 || speed > 2) {
+              (!cloning && !voiceIds.has(voice)) || !Number.isFinite(speed) || speed < 0.5 || speed > 2) {
             return res.writeHead(400).end()
           }
-          const key = JSON.stringify({ text: text.trim(), voice, speed })
+          if (cloning) {
+            if (typeof reference !== 'string' || !/^UklGR[A-Za-z0-9+/]+={0,2}$/.test(reference) ||
+                reference.length % 4 !== 0 || Buffer.byteLength(reference, 'base64') > maxReferenceBytes) {
+              return res.writeHead(422).end()
+            }
+            if (!cloneFiles.every(file => existsSync(fileURLToPath(new URL('../models/xtts-v2/' + file, import.meta.url))))) {
+              return res.writeHead(424).end()
+            }
+          }
+          const key = JSON.stringify({ text: text.trim(), voice: cloning ? 'clone' : voice, speed,
+            reference: cloning ? reference : undefined })
           const headers = { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' }
-          const cached = cache.get(key)
+          const cached = cloning ? undefined : cache.get(key)
           if (cached) {
             cache.delete(key)
             cache.set(key, cached)
@@ -73,7 +87,7 @@ export function speechApi() {
             controller.abort()
             child.kill()
             if (worker?.child === child) worker = undefined
-          }, 60_000)
+          }, cloning ? 300_000 : 60_000)
           const onClose = () => controller.abort()
           child.once('close', onClose)
           let encoded
@@ -86,8 +100,9 @@ export function speechApi() {
             child.off('close', onClose)
           }
           if (encoded === 'error') throw new Error('Speech synthesis failed')
+          if (encoded === 'invalid-reference') return res.writeHead(422).end()
           const wav = Buffer.from(encoded, 'base64')
-          if (wav.length <= cacheLimit) {
+          if (!cloning && wav.length <= cacheLimit) {
             while (cacheBytes + wav.length > cacheLimit) {
               const [oldKey, oldWav] = cache.entries().next().value
               cacheBytes -= oldWav.length
@@ -103,7 +118,9 @@ export function speechApi() {
         } finally {
           if (acquired) busy = false
         }
-      })
+      }
+      server.middlewares.use('/api/synthesize', (req, res) => synthesize(req, res))
+      server.middlewares.use('/api/clone', (req, res) => synthesize(req, res, true))
     },
   }
 }

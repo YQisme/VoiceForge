@@ -1,6 +1,7 @@
 # Vue, Vite and Yarn
 node_modules/
 /dist/
+/.run/
 *.log
 
 # Python

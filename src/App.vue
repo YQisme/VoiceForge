@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { voices, voiceGroups } from '../shared/voices.js'
+import { maxReferenceBytes, readReference } from './reference-audio.js'
 
 const bars = [12, 28, 19, 45, 64, 34, 54, 82, 100, 61, 37, 67, 91, 58, 29, 44, 19, 32, 13]
 const sample = '傍晚的风穿过街道，路灯一盏盏亮了起来。找个舒服的位置，听听这段文字在不同音色下的变化。'
@@ -12,7 +13,23 @@ const state = ref('idle')
 const status = ref('准备就绪')
 const player = ref(null)
 const audioUrl = ref('')
+const referenceFile = ref(null)
+const referenceError = ref('')
+const cloneMessage = ref('')
 let request
+
+function chooseReference(event) {
+  const file = event.target.files[0]
+  referenceFile.value = null
+  referenceError.value = ''
+  if (!file) return
+  if (!/\.(mp3|wav)$/i.test(file.name) || file.size > maxReferenceBytes) {
+    referenceError.value = '请选择不超过 10 MiB 的 MP3 或 WAV 文件。'
+    event.target.value = ''
+    return
+  }
+  referenceFile.value = file
+}
 
 function stop() {
   const audio = player.value
@@ -41,23 +58,29 @@ async function resume() {
   }
 }
 
-async function play() {
-  const text = message.value.trim()
-  if (!text) return
+async function play(cloning) {
+  const text = (cloning ? cloneMessage.value : message.value).trim()
+  if (state.value === 'starting' || !text || (cloning && !referenceFile.value)) return
   stop()
   const controller = new AbortController()
   request = controller
   state.value = 'starting'
-  status.value = '服务器正在合成语音，首次使用音色需要加载模型…'
-  const timeout = setTimeout(() => controller.abort(), 65_000)
+  status.value = cloning ? '正在处理参考录音…' : '服务器正在合成语音，首次使用音色需要加载模型…'
+  const timeout = setTimeout(() => controller.abort(), cloning ? 305_000 : 65_000)
   try {
-    const response = await fetch('/api/synthesize', {
+    const reference = cloning ? await readReference(referenceFile.value) : undefined
+    if (request !== controller) return
+    if (cloning) status.value = '服务器正在克隆音色，首次使用需要加载模型…'
+    const response = await fetch(cloning ? '/api/clone' : '/api/synthesize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice: selected.value, length_scale: 1 / rate.value }),
+      body: JSON.stringify({ text, voice: cloning ? undefined : selected.value, length_scale: 1 / rate.value, reference }),
       signal: controller.signal,
     })
     if (response.status === 503) throw new Error('服务器正在处理上一段语音，请稍后重试。')
+    if (response.status === 424) throw new Error('服务器尚未安装 XTTS-v2 模型。')
+    if (response.status === 422) throw new Error('参考录音无效，请选择可播放的 MP3 或 PCM WAV。')
+    if (response.status === 413) throw new Error('参考音频超过上传大小限制。')
     if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) {
       throw new Error('合成失败，请检查服务器上的语音依赖和音色模型。')
     }
@@ -144,9 +167,25 @@ onBeforeUnmount(stop)
         <label>音量 <output>{{ Math.round(volume * 100) }}%</output>
           <input v-model.number="volume" type="range" min="0" max="1" step="0.05">
         </label>
+        <button class="primary" @click="play(false)" :disabled="state === 'starting' || !message.trim()">播放语音</button>
+      </section>
+      <section class="clone" aria-labelledby="clone-heading">
+        <h2 id="clone-heading">音色克隆</h2>
+        <div class="clone-fields">
+          <div>
+            <label class="heading" for="reference-audio">参考录音</label>
+            <input id="reference-audio" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" aria-describedby="reference-hint" @change="chooseReference">
+            <p id="reference-hint" class="hint">上传本人或已获授权的 MP3 或 PCM WAV，文件最大 10 MiB。长录音取开头最多 30 秒。</p>
+            <p v-if="referenceError" role="alert" class="hint">{{ referenceError }}</p>
+          </div>
+          <div>
+            <label class="heading" for="clone-message">克隆朗读文本</label>
+            <textarea id="clone-message" v-model="cloneMessage" maxlength="200" placeholder="输入要用参考音色朗读的文字"></textarea>
+            <button class="primary" @click="play(true)" :disabled="state === 'starting' || !referenceFile || !cloneMessage.trim()">生成并试听</button>
+          </div>
+        </div>
       </section>
       <footer>
-        <button class="primary" @click="play" :disabled="state === 'starting' || !selected || !message.trim()">▶ {{ state === 'idle' ? '播放语音' : '重新播放' }}</button>
         <button @click="togglePause" :disabled="state !== 'playing' && state !== 'paused'">{{ state === 'paused' ? '继续' : '暂停' }}</button>
         <button @click="stop" :disabled="state === 'idle'">停止</button>
         <span role="status">{{ status }}</span>

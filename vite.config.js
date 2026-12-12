@@ -9,7 +9,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     fs: {
-      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.venv/**', '**/models/**'],
+      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.venv/**', '**/.run/**', '**/models/**'],
     },
   },
 })

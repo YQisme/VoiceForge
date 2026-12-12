@@ -57,12 +57,18 @@ button { cursor: pointer; background: #e9f1f4; border: none; border-radius: 8px;
 button:hover:not(:disabled) { filter: brightness(.92); }
 button:disabled { opacity: .48; cursor: default; }
 .primary { background: #116c65; color: white; font-weight: 700; }
+.controls .primary { margin-top: 12px; }
+.clone { grid-column: 1 / -1; border-top: 1px solid #dce6eb; }
+.clone h2 { margin: 0 0 18px; font-size: 1.35rem; }
+.clone-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.clone textarea { min-height: 90px; margin-bottom: 8px; }
+.clone input[type="file"] { max-width: 100%; font: inherit; }
 .audio-output { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .audio-output audio { width: min(100%, 380px); }
 .audio-output a { color: #116c65; }
 :focus-visible { outline: 3px solid #187b79; outline-offset: 3px; }
 @media (max-width: 640px) {
-  .desk { grid-template-columns: 1fr; }
+  .desk, .clone-fields { grid-template-columns: 1fr; }
   header { align-items: flex-start; flex-direction: column; }
   .wave { height: 36px; }
 }

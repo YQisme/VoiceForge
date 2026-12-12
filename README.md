@@ -6,6 +6,7 @@
 
 - **普通话试听**。输入最多 200 个字符，或用内置中文示例快速测试。支持按模型选择音色，Kokoro 按男女声分组。
 - **播放控制**。可调节 0.5–2 倍语速和 0–100% 音量，支持暂停、继续、停止。生成后的音频可用浏览器播放器重播，也可下载 WAV。
+- **参考音色克隆**。安装 XTTS-v2 后，上传参考录音即可用接近该说话人的音色朗读新的普通话文本。
 - **模型复用**。Python 工作进程持续运行。同一模型的多个音色共享已加载的模型。MOSS 在服务启动时预加载，其余模型在首次使用时加载。
 - **重复播报缓存**。相同文字、音色和语速会复用服务器内存中的 WAV。缓存上限为 16 MiB，服务重启后清空。新句耗时取决于模型、文字长度和服务器性能。
 - **局域网访问**。使用 `yarn dev` 启动开发服务。合成和页面使用同一个地址，无需单独启动 Python HTTP 服务。
@@ -58,6 +59,18 @@ HF_HOME="$PWD/models/hf-cache" yarn dev
 服务默认监听 TCP 5173。用同一局域网内的 Chrome 打开 Vite 输出的 `Network` 地址，例如 `http://192.168.0.24:5173/`。服务器本机可访问 `http://localhost:5173/`。启动后先在断网条件下为所需模型各试播一段新文字。
 
 项目优先使用根目录的 `.venv`。如果 Python 安装在其他位置，可用 `PIPER_PYTHON` 指定完整路径，例如 `PIPER_PYTHON=/opt/tts/bin/python`。
+
+## 安装参考音色克隆模型
+
+1. 在项目使用的 Python 环境安装与平台匹配的 PyTorch 和 Torchaudio，再安装 `coqui-tts[zh]==0.28.0`、`transformers==4.57.6` 和 `six`。不同 PyTorch 版本的音频解码依赖可能不同，按 coqui-tts 安装说明准备。[Coqui 安装文档](https://coqui-tts.readthedocs.io/en/latest/installation.html)
+2. 查看模型许可。从模型发行页下载 `config.json`、`model.pth`、`vocab.json` 到 `models/xtts-v2/`。将模型和 Python 依赖一起准备到离线机。[XTTS-v2 模型发行页](https://huggingface.co/coqui/XTTS-v2)
+3. 运行 `yarn dev`，在独立的「音色克隆」区域上传本人或已获授权的录音，输入克隆朗读文本，再点击「生成并试听」。
+
+支持最大 10 MiB 的 MP3 或 PCM WAV。长录音可以直接上传，XTTS 仅使用开头最多 30 秒。浏览器会先把 MP3 转为单声道 PCM WAV，再交给服务器。清晰的单人录音更适合作为参考。克隆结果与参考音色的相似度因录音和模型而异，首次加载和 CPU 合成可能较慢。录音在服务端临时使用，正常处理结束后删除临时文件。参考录音和克隆结果均不进入服务器内存缓存。
+
+## Windows 一键启动与关闭
+
+安装 Node.js 和项目依赖后，双击 `start.bat` 启动。窗口会显示启动结果，按任意键关闭窗口后，服务仍在后台运行。本机可打开 `http://localhost:5173/`，其他设备使用服务器的局域网 IP 和 5173 端口。双击 `stop.bat` 关闭由启动脚本创建的服务及其语音进程。运行日志位于 `.run/vite.log` 和 `.run/vite-error.log`。
 
 ## 项目结构
 
