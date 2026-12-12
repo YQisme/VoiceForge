@@ -16,7 +16,12 @@ const audioUrl = ref('')
 const referenceFile = ref(null)
 const referenceError = ref('')
 const cloneMessage = ref('')
+const cloneAudio = ref(null)
+const postRate = ref(1)
+const exporting = ref(false)
+const exportStatus = ref('')
 let request
+let exportRequest
 
 function chooseReference(event) {
   const file = event.target.files[0]
@@ -35,13 +40,64 @@ function stop() {
   const audio = player.value
   request?.abort()
   request = undefined
+  exportRequest?.abort()
+  exportRequest = undefined
+  exporting.value = false
+  exportStatus.value = ''
+  cloneAudio.value = null
+  postRate.value = 1
   audio.pause()
+  audio.playbackRate = 1
   audio.removeAttribute('src')
   audio.load()
   if (audioUrl.value) URL.revokeObjectURL(audioUrl.value)
   audioUrl.value = ''
   state.value = 'idle'
   status.value = '已停止'
+}
+
+function stopPlayback() {
+  if (!cloneAudio.value) return stop()
+  player.value.pause()
+  player.value.currentTime = 0
+  state.value = 'idle'
+  status.value = '已停止'
+}
+
+async function downloadClone(format) {
+  if (!cloneAudio.value || exporting.value) return
+  const speed = postRate.value
+  const controller = new AbortController()
+  exportRequest = controller
+  exporting.value = true
+  exportStatus.value = '正在导出…'
+  try {
+    const query = new URLSearchParams({ format, speed: String(speed) })
+    const response = await fetch('/api/audio-export?' + query, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav' },
+      body: cloneAudio.value,
+      signal: controller.signal,
+    })
+    if (response.status === 424) throw new Error('服务器未找到 FFmpeg，无法导出音频。')
+    if (!response.ok) throw new Error('音频导出失败，请重试。')
+    const blob = await response.blob()
+    if (exportRequest !== controller) return
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = '克隆语音-' + speed.toFixed(1) + 'x.' + format
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30_000)
+    exportStatus.value = '已生成 ' + format.toUpperCase() + ' 下载'
+  } catch (error) {
+    if (exportRequest === controller) exportStatus.value = error.message
+  } finally {
+    if (exportRequest === controller) {
+      exportRequest = undefined
+      exporting.value = false
+    }
+  }
 }
 
 async function resume() {
@@ -87,6 +143,7 @@ async function play(cloning) {
     const blob = await response.blob()
     if (request !== controller) return
     request = undefined
+    if (cloning) cloneAudio.value = blob
     audioUrl.value = URL.createObjectURL(blob)
     const audio = player.value
     audio.src = audioUrl.value
@@ -125,6 +182,10 @@ function onPause() {
   status.value = '已暂停'
 }
 watch(volume, value => { player.value.volume = value })
+watch(postRate, value => {
+  player.value.preservesPitch = true
+  player.value.playbackRate = value
+})
 onBeforeUnmount(stop)
 
 </script>
@@ -187,11 +248,18 @@ onBeforeUnmount(stop)
       </section>
       <footer>
         <button @click="togglePause" :disabled="state !== 'playing' && state !== 'paused'">{{ state === 'paused' ? '继续' : '暂停' }}</button>
-        <button @click="stop" :disabled="state === 'idle'">停止</button>
+        <button @click="stopPlayback" :disabled="state === 'idle'">停止</button>
         <span role="status">{{ status }}</span>
         <div class="audio-output" v-show="audioUrl">
           <audio ref="player" controls aria-label="朗读音频" @ended="onEnded" @playing="onPlaying" @pause="onPause"></audio>
-          <a :href="audioUrl" download="语音试音.wav">下载 WAV</a>
+          <a v-if="!cloneAudio" :href="audioUrl" download="语音试音.wav">下载 WAV</a>
+          <div v-if="cloneAudio" class="clone-export">
+            <label for="post-rate">后期语速 <output>{{ postRate.toFixed(1) }}×</output></label>
+            <input id="post-rate" v-model.number="postRate" type="range" min="0.5" max="2" step="0.1" :disabled="exporting">
+            <button @click="downloadClone('wav')" :disabled="exporting">下载 WAV</button>
+            <button @click="downloadClone('mp3')" :disabled="exporting">下载 MP3</button>
+            <p v-if="exportStatus" class="hint" role="status">{{ exportStatus }}</p>
+          </div>
         </div>
       </footer>
     </div>

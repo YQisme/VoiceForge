@@ -66,6 +66,9 @@ button:disabled { opacity: .48; cursor: default; }
 .audio-output { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .audio-output audio { width: min(100%, 380px); }
 .audio-output a { color: #116c65; }
+.clone-export { flex-basis: 100%; max-width: 380px; }
+.clone-export button + button { margin-left: 8px; }
+.clone-export .hint { margin-bottom: 0; }
 :focus-visible { outline: 3px solid #187b79; outline-offset: 3px; }
 @media (max-width: 640px) {
   .desk, .clone-fields { grid-template-columns: 1fr; }

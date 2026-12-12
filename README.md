@@ -66,6 +66,8 @@ HF_HOME="$PWD/models/hf-cache" yarn dev
 2. 查看模型许可。从模型发行页下载 `config.json`、`model.pth`、`vocab.json` 到 `models/xtts-v2/`。将模型和 Python 依赖一起准备到离线机。[XTTS-v2 模型发行页](https://huggingface.co/coqui/XTTS-v2)
 3. 运行 `yarn dev`，在独立的「音色克隆」区域上传本人或已获授权的录音，输入克隆朗读文本，再点击「生成并试听」。
 
+克隆完成后，在播放器下方用「后期语速」滑块按 0.5–2 倍试听。调整基于已生成的音频。点击「下载 WAV」或「下载 MP3」可导出当前语速的文件。导出需要服务器安装带 `libmp3lame` 的 FFmpeg，并将其加入 PATH，或通过 `FFMPEG_PATH` 指定可执行文件。
+
 支持最大 10 MiB 的 MP3 或 PCM WAV。长录音可以直接上传，XTTS 仅使用开头最多 30 秒。浏览器会先把 MP3 转为单声道 PCM WAV，再交给服务器。清晰的单人录音更适合作为参考。克隆结果与参考音色的相似度因录音和模型而异，首次加载和 CPU 合成可能较慢。录音在服务端临时使用，正常处理结束后删除临时文件。参考录音和克隆结果均不进入服务器内存缓存。
 
 ## Windows 一键启动与关闭

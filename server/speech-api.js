@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { voiceIds } from '../shared/voices.js'
+import { exportAudio } from './audio-export.js'
 
 const models = fileURLToPath(new URL('../models/', import.meta.url))
 const localPython = fileURLToPath(new URL(
@@ -121,6 +122,7 @@ export function speechApi() {
       }
       server.middlewares.use('/api/synthesize', (req, res) => synthesize(req, res))
       server.middlewares.use('/api/clone', (req, res) => synthesize(req, res, true))
+      server.middlewares.use('/api/audio-export', exportAudio)
     },
   }
 }
