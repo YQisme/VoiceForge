@@ -1,8 +1,35 @@
 import io
+import re
 import sys
 import tempfile
 import wave
 from pathlib import Path
+
+
+SAMPLE_RATE = 24000
+MAX_SEGMENT_LENGTH = 56
+SENTENCE_END = re.compile(r'[。！？!?；;\n]+|(?<!\d)\.|\.(?!\d)')
+CLAUSE_END = re.compile(r'[，、：,:]+|\s+')
+
+
+def split_clone_text(text):
+    text = text.strip()
+    while len(text) > MAX_SEGMENT_LENGTH:
+        # Reserve enough text for the last segment when the split is forced.
+        limit = min(MAX_SEGMENT_LENGTH, len(text) - 12)
+        boundary = limit
+        for pattern in (SENTENCE_END, CLAUSE_END):
+            matches = pattern.finditer(text, 0, limit + 1)
+            # Prefer natural breaks without emitting very short segments.
+            stops = [match.end() for match in matches
+                     if MAX_SEGMENT_LENGTH // 2 <= match.end() <= limit]
+            if stops:
+                boundary = stops[-1]
+                break
+        yield text[:boundary].rstrip()
+        text = text[boundary:].lstrip()
+    if text:
+        yield text
 
 
 class InvalidReference(ValueError):
@@ -63,12 +90,26 @@ class CloneVoice:
                     target.setparams(source.getparams())
                     target.writeframes(frames + silent_frame * padding)
             conditioning, embedding = self.model.get_conditioning_latents(audio_path=[str(path)])
-        result = self.model.inference(
-            text, "zh-cn", conditioning, embedding, speed=1 / speed, enable_text_splitting=True
-        )
-        pcm = (np.clip(result["wav"], -1, 1) * 32767).astype("<i2")
+
+        segments = list(split_clone_text(text))
         output = io.BytesIO()
         with wave.open(output, "wb") as wav:
-            wav.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
-            wav.writeframes(pcm.tobytes())
+            wav.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+            for index, segment in enumerate(segments):
+                result = self.model.inference(
+                    segment, "zh-cn", conditioning, embedding, speed=1 / speed,
+                    enable_text_splitting=False,
+                )
+                samples = np.clip(result["wav"], -1, 1)
+                if not samples.size:
+                    raise ValueError("XTTS returned no samples")
+                # Taper only the joins to avoid clicks at waveform discontinuities.
+                fade_length = min(SAMPLE_RATE * 8 // 1000, samples.size // 2)
+                if fade_length and len(segments) > 1:
+                    fade = np.linspace(0, 1, fade_length)
+                    if index > 0:
+                        samples[:fade_length] *= fade
+                    if index < len(segments) - 1:
+                        samples[-fade_length:] *= fade[::-1]
+                wav.writeframesraw((samples * 32767).astype("<i2").tobytes())
         return output.getvalue()
