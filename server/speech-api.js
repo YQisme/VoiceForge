@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { voiceIds } from '../shared/voices.js'
+import { hasPauseMarkup, maxMarkedSpeechLength } from '../shared/speech-text.js'
 import { exportAudio } from './audio-export.js'
 
 const models = fileURLToPath(new URL('../models/', import.meta.url))
@@ -13,7 +14,6 @@ const localPython = fileURLToPath(new URL(
 ))
 const python = process.env.PIPER_PYTHON || (existsSync(localPython) ? localPython : 'python3')
 const maxReferenceBytes = 10 * 1024 * 1024
-const maxCloneInputLength = 4800
 const cloneFiles = ['config.json', 'model.pth', 'vocab.json']
 export function speechApi() {
   return {
@@ -50,7 +50,7 @@ export function speechApi() {
         try {
           const chunks = []
           let size = 0
-          const bodyLimit = cloning ? Math.ceil(maxReferenceBytes / 3) * 4 + 32_768 : 4096
+          const bodyLimit = (cloning ? Math.ceil(maxReferenceBytes / 3) * 4 : 0) + 32_768
           if (Number(req.headers['content-length']) > bodyLimit) return res.writeHead(413).end()
           for await (const chunk of req.iterator({ destroyOnReturn: false })) {
             size += chunk.length
@@ -58,7 +58,7 @@ export function speechApi() {
             chunks.push(chunk)
           }
           const { text, voice, length_scale: speed, reference } = JSON.parse(Buffer.concat(chunks)) ?? {}
-          if (typeof text !== 'string' || !text.trim() || text.length > (cloning ? maxCloneInputLength : 200) ||
+          if (typeof text !== 'string' || !text.trim() || text.length > maxMarkedSpeechLength ||
               (!cloning && !voiceIds.has(voice)) || !Number.isFinite(speed) || speed < 0.5 || speed > 2) {
             return res.writeHead(400).end()
           }
@@ -89,7 +89,7 @@ export function speechApi() {
             controller.abort()
             child.kill()
             if (worker?.child === child) worker = undefined
-          }, cloning ? 300_000 : 60_000)
+          }, cloning || hasPauseMarkup(text) ? 300_000 : 60_000)
           const onClose = () => controller.abort()
           child.once('close', onClose)
           let encoded
@@ -103,7 +103,7 @@ export function speechApi() {
           }
           if (encoded === 'error') throw new Error('Speech synthesis failed')
           if (encoded === 'invalid-reference') return res.writeHead(422).end()
-          if (encoded === 'invalid-pronunciation' || encoded === 'invalid-pause' || encoded === 'invalid-clone-text') {
+          if (['invalid-pronunciation', 'invalid-pause', 'invalid-speech-text', 'unsupported-pronunciation'].includes(encoded)) {
             return res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: encoded }))
           }
           const wav = Buffer.from(encoded, 'base64')

@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { voices, voiceGroups } from '../shared/voices.js'
+import { hasPauseMarkup, maxMarkedSpeechLength, maxSpeechLength, spokenTextLength } from '../shared/speech-text.js'
 import { maxReferenceBytes, readReference } from './reference-audio.js'
 
 const bars = [12, 28, 19, 45, 64, 34, 54, 82, 100, 61, 37, 67, 91, 58, 29, 44, 19, 32, 13]
@@ -122,7 +123,7 @@ async function play(cloning) {
   request = controller
   state.value = 'starting'
   status.value = cloning ? '正在处理参考录音…' : '服务器正在合成语音，首次使用音色需要加载模型…'
-  const timeout = setTimeout(() => controller.abort(), cloning ? 305_000 : 65_000)
+  const timeout = setTimeout(() => controller.abort(), cloning || hasPauseMarkup(text) ? 305_000 : 65_000)
   try {
     const reference = cloning ? await readReference(referenceFile.value) : undefined
     if (request !== controller) return
@@ -137,11 +138,12 @@ async function play(cloning) {
     if (response.status === 424) throw new Error('服务器尚未安装 XTTS-v2 模型。')
     if (response.status === 422) throw new Error('参考录音无效，请选择可播放的 MP3 或 PCM WAV。')
     if (response.status === 413) throw new Error('参考音频超过上传大小限制。')
-    if (cloning && response.status === 400) {
+    if (response.status === 400) {
       const { error } = await response.json().catch(() => ({}))
       if (error === 'invalid-pronunciation') throw new Error('发音标注无效，请使用【重:chong2】这样的格式。')
       if (error === 'invalid-pause') throw new Error('请把【停顿:300ms】放在正文中间。每处填 1–5000 毫秒，总停顿最多 30 秒。')
-      throw new Error('请检查克隆朗读文本，正文最多 200 字。')
+      if (error === 'unsupported-pronunciation') throw new Error('普通朗读找不到这个声调的同音字，可在音色克隆中使用此拼音。')
+      throw new Error(`请检查朗读文本，正文最多 ${maxSpeechLength} 字。`)
     }
     if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) {
       throw new Error('合成失败，请检查服务器上的语音依赖和音色模型。')
@@ -211,10 +213,11 @@ onBeforeUnmount(stop)
     <div class="desk">
       <section class="editor">
         <label class="heading" for="message">朗读文本</label>
-        <textarea id="message" v-model="message" maxlength="200" placeholder="输入你想朗读的文字"></textarea>
+        <textarea id="message" v-model="message" :maxlength="maxMarkedSpeechLength" aria-describedby="reading-markup-hint" placeholder="输入你想朗读的文字"></textarea>
+        <p id="reading-markup-hint" class="hint">用【重:chong2】指定拼音和声调，用【停顿:300ms】在两字间插入停顿。</p>
         <div class="editor-tools">
           <button @click="message = sample">中文示例</button>
-          <span>{{ message.length }} / 200</span>
+          <span>{{ spokenTextLength(message) }} / {{ maxSpeechLength }}</span>
         </div>
       </section>
       <section class="controls">
@@ -247,7 +250,7 @@ onBeforeUnmount(stop)
           </div>
           <div>
             <label class="heading" for="clone-message">克隆朗读文本</label>
-            <textarea id="clone-message" v-model="cloneMessage" maxlength="4800" aria-describedby="clone-pronunciation-hint" placeholder="输入要用参考音色朗读的文字"></textarea>
+            <textarea id="clone-message" v-model="cloneMessage" :maxlength="maxMarkedSpeechLength" aria-describedby="clone-pronunciation-hint" placeholder="输入要用参考音色朗读的文字"></textarea>
             <p id="clone-pronunciation-hint" class="hint">【重:chong2】指定拼音和声调，1–4 表示一到四声，5 表示轻声。用「你【停顿:300ms】好」在两字间插入停顿。正文最多 200 字。</p>
             <button class="primary" @click="play(true)" :disabled="state === 'starting' || !referenceFile || !cloneMessage.trim()">生成并试听</button>
           </div>
