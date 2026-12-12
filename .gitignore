@@ -1,0 +1,17 @@
+# Vue, Vite and Yarn
+node_modules/
+/dist/
+*.log
+
+# Python
+/.venv/
+__pycache__/
+*.py[cod]
+
+# Local speech models and caches
+/models/
+
+# Local environment configuration
+.env
+.env.*
+!.env.example

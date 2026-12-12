@@ -1,0 +1,57 @@
+import base64
+import io
+import json
+import sys
+import traceback
+import wave
+from pathlib import Path
+
+model_dir = Path(sys.argv[1])
+voices = {}
+
+
+def synthesize(voice_id, text, speed):
+    family, separator, speaker = voice_id.partition(":")
+    if family not in voices:
+        if separator:
+            from sherpa_voice import SherpaVoice
+
+            voices[family] = SherpaVoice(family, model_dir)
+        elif family == "moss":
+            from moss_voice import MossVoice
+
+            voices[family] = MossVoice(model_dir)
+        else:
+            from piper_tts.voice import PiperVoice
+
+            voices[family] = PiperVoice.load(
+                model_dir / f"{family}.onnx", download_dir=model_dir
+            )
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        voice = voices[family]
+        if separator:
+            voice.synthesize_wav(text, wav, speed, int(speaker))
+        elif family == "moss":
+            voice.synthesize_wav(text, wav, speed)
+        else:
+            from piper_tts.config import SynthesisConfig
+
+            voice.synthesize_wav(text, wav, SynthesisConfig(length_scale=speed))
+    return output.getvalue()
+
+
+if (model_dir / "moss.onnx").is_file() and (model_dir / "moss.json").is_file():
+    try:
+        synthesize("moss", "你好。", 1.0)
+    except Exception:
+        traceback.print_exc()
+
+for line in sys.stdin:
+    try:
+        request = json.loads(line)
+        audio = synthesize(request["voice"], request["text"], request["speed"])
+        print(base64.b64encode(audio).decode("ascii"), flush=True)
+    except Exception:
+        traceback.print_exc()
+        print("error", flush=True)
