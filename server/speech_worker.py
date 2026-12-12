@@ -6,7 +6,8 @@ import traceback
 import wave
 from pathlib import Path
 
-from clone_voice import CloneVoice, InvalidReference, validate_reference
+from clone_voice import (CloneVoice, InvalidCloneText, InvalidPause, InvalidPronunciation,
+                         InvalidReference, parse_clone_text, validate_reference)
 
 model_dir = Path(sys.argv[1])
 voices = {}
@@ -53,16 +54,23 @@ for line in sys.stdin:
     try:
         request = json.loads(line)
         if request["voice"] == "clone":
+            text, pronunciations, pauses = parse_clone_text(request["text"])
             reference = base64.b64decode(request["reference"], validate=True)
             validate_reference(reference)
             if "clone" not in voices:
                 voices["clone"] = CloneVoice(model_dir / "xtts-v2")
-            audio = voices["clone"].synthesize(request["text"], reference, request["speed"])
+            audio = voices["clone"].synthesize(text, reference, request["speed"], pronunciations, pauses)
         else:
             audio = synthesize(request["voice"], request["text"], request["speed"])
         print(base64.b64encode(audio).decode("ascii"), flush=True)
     except InvalidReference:
         print("invalid-reference", flush=True)
+    except InvalidPronunciation:
+        print("invalid-pronunciation", flush=True)
+    except InvalidPause:
+        print("invalid-pause", flush=True)
+    except InvalidCloneText:
+        print("invalid-clone-text", flush=True)
     except Exception:
         traceback.print_exc()
         print("error", flush=True)

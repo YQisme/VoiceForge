@@ -137,6 +137,12 @@ async function play(cloning) {
     if (response.status === 424) throw new Error('服务器尚未安装 XTTS-v2 模型。')
     if (response.status === 422) throw new Error('参考录音无效，请选择可播放的 MP3 或 PCM WAV。')
     if (response.status === 413) throw new Error('参考音频超过上传大小限制。')
+    if (cloning && response.status === 400) {
+      const { error } = await response.json().catch(() => ({}))
+      if (error === 'invalid-pronunciation') throw new Error('发音标注无效，请使用【重:chong2】这样的格式。')
+      if (error === 'invalid-pause') throw new Error('请把【停顿:300ms】放在正文中间。每处填 1–5000 毫秒，总停顿最多 30 秒。')
+      throw new Error('请检查克隆朗读文本，正文最多 200 字。')
+    }
     if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) {
       throw new Error('合成失败，请检查服务器上的语音依赖和音色模型。')
     }
@@ -241,7 +247,8 @@ onBeforeUnmount(stop)
           </div>
           <div>
             <label class="heading" for="clone-message">克隆朗读文本</label>
-            <textarea id="clone-message" v-model="cloneMessage" maxlength="200" placeholder="输入要用参考音色朗读的文字"></textarea>
+            <textarea id="clone-message" v-model="cloneMessage" maxlength="4800" aria-describedby="clone-pronunciation-hint" placeholder="输入要用参考音色朗读的文字"></textarea>
+            <p id="clone-pronunciation-hint" class="hint">【重:chong2】指定拼音和声调，1–4 表示一到四声，5 表示轻声。用「你【停顿:300ms】好」在两字间插入停顿。正文最多 200 字。</p>
             <button class="primary" @click="play(true)" :disabled="state === 'starting' || !referenceFile || !cloneMessage.trim()">生成并试听</button>
           </div>
         </div>
