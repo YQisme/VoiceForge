@@ -47,8 +47,8 @@ section { padding: clamp(20px, 4vw, 38px); min-width: 0; }
 .editor { display: flex; flex-direction: column; }
 .controls { background: #f4f8fa; }
 .heading { display: block; font-weight: 700; margin-bottom: 12px; }
-button, textarea, select { font: inherit; color: inherit; }
-textarea, select {
+button, textarea, select, input[type="text"] { font: inherit; color: inherit; }
+textarea, select, input[type="text"] {
   border: 1px solid #bdcdd4;
   border-radius: 10px;
   width: 100%;
@@ -86,12 +86,18 @@ button:disabled { opacity: .48; cursor: default; }
 .reference-drop input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 .reference-name { color: #465f6b; font-size: .875rem; overflow-wrap: anywhere; }
 .reference-error { color: #a43738; }
+.remove-voice { margin-top: 8px; }
 .audio-output { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .audio-output audio { width: min(100%, 380px); }
 .audio-output a { color: #116c65; }
 .clone-export { flex-basis: 100%; max-width: 380px; }
 .clone-export button + button { margin-left: 8px; }
 .clone-export .hint { margin-bottom: 0; }
+.save-voice { flex-basis: 100%; border-top: 1px solid #dce6eb; padding-top: 12px; }
+.save-voice label { display: block; font-weight: 700; margin-bottom: 6px; }
+.save-voice-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.save-voice-fields input { flex: 1 1 180px; min-width: 0; max-width: 380px; padding: 8px 12px; }
+.save-voice .hint { margin-bottom: 0; }
 :focus-visible { outline: 3px solid #187b79; outline-offset: 3px; }
 @media (max-width: 640px) {
   .workspace { grid-template-columns: 1fr; }

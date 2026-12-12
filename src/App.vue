@@ -1,13 +1,18 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { voices, voiceGroups } from '../shared/voices.js'
 import { hasPauseMarkup, maxMarkedSpeechLength, maxSpeechLength, spokenTextLength } from '../shared/speech-text.js'
 import { maxReferenceBytes, readReference } from './reference-audio.js'
+import { loadSavedVoices, removeSavedVoice, saveVoice } from './saved-voices.js'
 
 const bars = [12, 28, 19, 45, 64, 34, 54, 82, 100, 61, 37, 67, 91, 58, 29, 44, 19, 32, 13]
 const sample = '傍晚的风穿过街道，路灯一盏盏亮了起来。找个舒服的位置，听听这段文字在不同音色下的变化。'
 const message = ref(sample)
 const selected = ref(voices[0].id)
+const savedVoices = ref([])
+const selectedSavedVoice = computed(() => savedVoices.value.find(voice => `saved:${voice.id}` === selected.value))
+const voicesStatus = ref('')
+const removingVoice = ref(false)
 const rate = ref(1)
 const volume = ref(1)
 const mode = ref('reading')
@@ -23,11 +28,51 @@ const referenceError = ref('')
 const referenceDragDepth = ref(0)
 const cloneMessage = ref('')
 const cloneAudio = ref(null)
+const completedCloneReference = ref(null)
+const voiceName = ref('')
+const voiceSaveStatus = ref('')
+const savingVoice = ref(false)
 const postRate = ref(1)
 const exporting = ref(false)
 const exportStatus = ref('')
 let request
 let exportRequest
+
+async function addCloneToReading() {
+  const reference = completedCloneReference.value
+  const name = voiceName.value.trim()
+  if (!reference || !name || savingVoice.value) return
+  savingVoice.value = true
+  voiceSaveStatus.value = ''
+  try {
+    const saved = await saveVoice(name, reference)
+    savedVoices.value.push(saved)
+    if (completedCloneReference.value === reference) voiceSaveStatus.value = '已添加到朗读音色。'
+  } catch (error) {
+    if (completedCloneReference.value === reference) {
+      voiceSaveStatus.value = error?.name === 'ConstraintError' ? '已有同名音色，请换个名字。' : '无法在此浏览器保存音色。'
+    }
+  } finally {
+    savingVoice.value = false
+  }
+}
+
+async function removeSelectedVoice() {
+  const voice = selectedSavedVoice.value
+  if (!voice || removingVoice.value) return
+  removingVoice.value = true
+  voicesStatus.value = ''
+  try {
+    await removeSavedVoice(voice.id)
+    if (selectedSavedVoice.value?.id === voice.id) selected.value = voices[0].id
+    savedVoices.value = savedVoices.value.filter(saved => saved.id !== voice.id)
+    voicesStatus.value = '已移除此音色。'
+  } catch {
+    voicesStatus.value = '无法移除此音色，请重试。'
+  } finally {
+    removingVoice.value = false
+  }
+}
 
 function setReference(files) {
   if (!files.length) return
@@ -90,6 +135,8 @@ function stop() {
   exporting.value = false
   exportStatus.value = ''
   cloneAudio.value = null
+  completedCloneReference.value = null
+  voiceSaveStatus.value = ''
   postRate.value = 1
   audio.pause()
   audio.playbackRate = 1
@@ -161,24 +208,24 @@ async function resume() {
 
 async function play(cloning) {
   const text = (cloning ? cloneMessage.value : message.value).trim()
-  if (state.value === 'starting' || !text || (cloning && !referenceFile.value)) return
+  const source = cloning ? referenceFile.value : selectedSavedVoice.value?.reference
+  if (state.value === 'starting' || !text || (cloning && !source)) return
+  const voice = source ? undefined : selected.value
+  const lengthScale = 1 / (cloning ? cloneRate.value : rate.value)
   stop()
   const controller = new AbortController()
   request = controller
   state.value = 'starting'
-  status.value = cloning ? '正在处理参考录音…' : '服务器正在合成语音，首次使用音色需要加载模型…'
-  const timeout = setTimeout(() => controller.abort(), cloning || hasPauseMarkup(text) ? 305_000 : 65_000)
+  status.value = source ? '正在处理参考录音…' : '服务器正在合成语音，首次使用音色需要加载模型…'
+  const timeout = setTimeout(() => controller.abort(), source || hasPauseMarkup(text) ? 305_000 : 65_000)
   try {
-    const reference = cloning ? await readReference(referenceFile.value) : undefined
+    const reference = source ? await readReference(source) : undefined
     if (request !== controller) return
-    if (cloning) status.value = '服务器正在克隆音色，首次使用需要加载模型…'
-    const response = await fetch(cloning ? '/api/clone' : '/api/synthesize', {
+    if (source) status.value = '服务器正在用参考音色合成语音…'
+    const response = await fetch(source ? '/api/clone' : '/api/synthesize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text, voice: cloning ? undefined : selected.value,
-        length_scale: 1 / (cloning ? cloneRate.value : rate.value), reference,
-      }),
+      body: JSON.stringify({ text, voice, length_scale: lengthScale, reference }),
       signal: controller.signal,
     })
     if (response.status === 503) throw new Error('服务器正在处理上一段语音，请稍后重试。')
@@ -198,7 +245,11 @@ async function play(cloning) {
     const blob = await response.blob()
     if (request !== controller) return
     request = undefined
-    if (cloning) cloneAudio.value = blob
+    if (cloning) {
+      cloneAudio.value = blob
+      completedCloneReference.value = source
+      voiceName.value = source.name.replace(/\.[^.]+$/, '').slice(0, 32)
+    }
     audioUrl.value = URL.createObjectURL(blob)
     const audio = player.value
     audio.src = audioUrl.value
@@ -241,6 +292,13 @@ watch(postRate, value => {
   player.value.preservesPitch = true
   player.value.playbackRate = value
 })
+onMounted(async () => {
+  try {
+    savedVoices.value = await loadSavedVoices()
+  } catch {
+    voicesStatus.value = '此浏览器无法读取已保存的音色。'
+  }
+})
 onBeforeUnmount(stop)
 
 </script>
@@ -281,6 +339,9 @@ onBeforeUnmount(stop)
         <section class="controls">
           <label class="heading" for="voice">选择音色</label>
           <select id="voice" v-model="selected">
+            <optgroup v-if="savedVoices.length" label="本地音色库">
+              <option v-for="voice in savedVoices" :key="voice.id" :value="`saved:${voice.id}`">{{ voice.name }}</option>
+            </optgroup>
             <option v-for="voice in voices" :key="voice.id" :value="voice.id">
               {{ voice.name }}（普通话）
             </option>
@@ -288,6 +349,8 @@ onBeforeUnmount(stop)
               <option v-for="voice in group.voices" :key="voice.id" :value="voice.id">{{ voice.name }}</option>
             </optgroup>
           </select>
+          <button v-if="selectedSavedVoice" type="button" class="remove-voice" :disabled="removingVoice" @click="removeSelectedVoice">移除已选音色</button>
+          <p v-if="voicesStatus" class="hint" role="status">{{ voicesStatus }}</p>
           <p class="hint">由服务器离线合成普通话</p>
           <label class="control-range">语速 <output>{{ rate.toFixed(1) }}×</output>
             <input v-model.number="rate" type="range" min="0.5" max="2" step="0.1">
@@ -337,6 +400,15 @@ onBeforeUnmount(stop)
             <button @click="downloadClone('mp3')" :disabled="exporting">下载 MP3</button>
             <p v-if="exportStatus" class="hint" role="status">{{ exportStatus }}</p>
           </div>
+          <form v-if="completedCloneReference" class="save-voice" @submit.prevent="addCloneToReading">
+            <label for="voice-name">音色名称</label>
+            <div class="save-voice-fields">
+              <input id="voice-name" v-model="voiceName" type="text" maxlength="32" aria-describedby="save-voice-hint">
+              <button type="submit" :disabled="savingVoice || !voiceName.trim()">添加到朗读音色</button>
+            </div>
+            <p id="save-voice-hint" class="hint">参考录音保存在当前浏览器的本地音色库，添加后可在「朗读文本」中使用。</p>
+            <p v-if="voiceSaveStatus" class="hint" role="status">{{ voiceSaveStatus }}</p>
+          </form>
         </div>
       </footer>
     </div>
