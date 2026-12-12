@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { voices, voiceGroups } from '../shared/voices.js'
 import { hasPauseMarkup, maxMarkedSpeechLength, maxSpeechLength, spokenTextLength } from '../shared/speech-text.js'
 import { maxReferenceBytes, readReference } from './reference-audio.js'
@@ -10,12 +10,17 @@ const message = ref(sample)
 const selected = ref(voices[0].id)
 const rate = ref(1)
 const volume = ref(1)
+const mode = ref('reading')
+const cloneRate = ref(1)
+const cloneVolume = ref(1)
+const activeVolume = computed(() => mode.value === 'clone' ? cloneVolume.value : volume.value)
 const state = ref('idle')
 const status = ref('准备就绪')
 const player = ref(null)
 const audioUrl = ref('')
 const referenceFile = ref(null)
 const referenceError = ref('')
+const referenceDragDepth = ref(0)
 const cloneMessage = ref('')
 const cloneAudio = ref(null)
 const postRate = ref(1)
@@ -24,17 +29,56 @@ const exportStatus = ref('')
 let request
 let exportRequest
 
-function chooseReference(event) {
-  const file = event.target.files[0]
+function setReference(files) {
+  if (!files.length) return
+  const file = files[0]
   referenceFile.value = null
   referenceError.value = ''
-  if (!file) return
+  if (files.length !== 1) {
+    referenceError.value = '一次请选择一个参考录音文件。'
+    return
+  }
   if (!/\.(mp3|wav)$/i.test(file.name) || file.size > maxReferenceBytes) {
     referenceError.value = '请选择不超过 10 MiB 的 MP3 或 WAV 文件。'
-    event.target.value = ''
     return
   }
   referenceFile.value = file
+}
+
+function chooseReference(event) {
+  setReference(event.target.files)
+  event.target.value = ''
+}
+
+function enterReference(event) {
+  if (event.dataTransfer.types.includes('Files')) referenceDragDepth.value += 1
+}
+
+function leaveReference() {
+  referenceDragDepth.value = Math.max(0, referenceDragDepth.value - 1)
+}
+
+function dropReference(event) {
+  referenceDragDepth.value = 0
+  setReference(event.dataTransfer.files)
+}
+
+function selectMode(nextMode) {
+  if (mode.value === nextMode) return
+  stop()
+  mode.value = nextMode
+  referenceDragDepth.value = 0
+  status.value = '准备就绪'
+}
+
+function moveTab(event) {
+  const otherMode = mode.value === 'reading' ? 'clone' : 'reading'
+  const targets = { ArrowLeft: otherMode, ArrowRight: otherMode, Home: 'reading', End: 'clone' }
+  const target = targets[event.key]
+  if (!target) return
+  event.preventDefault()
+  selectMode(target)
+  document.getElementById(target + '-tab').focus()
 }
 
 function stop() {
@@ -131,7 +175,10 @@ async function play(cloning) {
     const response = await fetch(cloning ? '/api/clone' : '/api/synthesize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice: cloning ? undefined : selected.value, length_scale: 1 / rate.value, reference }),
+      body: JSON.stringify({
+        text, voice: cloning ? undefined : selected.value,
+        length_scale: 1 / (cloning ? cloneRate.value : rate.value), reference,
+      }),
       signal: controller.signal,
     })
     if (response.status === 503) throw new Error('服务器正在处理上一段语音，请稍后重试。')
@@ -156,7 +203,7 @@ async function play(cloning) {
     const audio = player.value
     audio.src = audioUrl.value
     audio.muted = false
-    audio.volume = volume.value
+    audio.volume = activeVolume.value
     await resume()
   } catch (error) {
     if (request !== controller) return
@@ -189,7 +236,7 @@ function onPause() {
   state.value = 'paused'
   status.value = '已暂停'
 }
-watch(volume, value => { player.value.volume = value })
+watch(activeVolume, value => { player.value.volume = value })
 watch(postRate, value => {
   player.value.preservesPitch = true
   player.value.playbackRate = value
@@ -211,51 +258,71 @@ onBeforeUnmount(stop)
       </div>
     </header>
     <div class="desk">
-      <section class="editor">
-        <label class="heading" for="message">朗读文本</label>
-        <textarea id="message" v-model="message" :maxlength="maxMarkedSpeechLength" aria-describedby="reading-markup-hint" placeholder="输入你想朗读的文字"></textarea>
-        <p id="reading-markup-hint" class="hint">用【重:chong2】指定拼音和声调，用【停顿:300ms】在两字间插入停顿。</p>
-        <div class="editor-tools">
-          <button @click="message = sample">中文示例</button>
-          <span>{{ spokenTextLength(message) }} / {{ maxSpeechLength }}</span>
+      <nav class="workspace-tabs" aria-label="语音功能">
+        <div role="tablist" aria-label="朗读模式" @keydown="moveTab">
+          <button id="reading-tab" type="button" role="tab" aria-controls="reading-panel"
+            :aria-selected="mode === 'reading'" :tabindex="mode === 'reading' ? 0 : -1"
+            @click="selectMode('reading')">朗读文本</button>
+          <button id="clone-tab" type="button" role="tab" aria-controls="clone-panel"
+            :aria-selected="mode === 'clone'" :tabindex="mode === 'clone' ? 0 : -1"
+            @click="selectMode('clone')">音色克隆</button>
         </div>
-      </section>
-      <section class="controls">
-        <label class="heading" for="voice">选择音色</label>
-        <select id="voice" v-model="selected">
-          <option v-for="voice in voices" :key="voice.id" :value="voice.id">
-            {{ voice.name }}（普通话）
-          </option>
-          <optgroup v-for="group in voiceGroups" :key="group.name" :label="group.name">
-            <option v-for="voice in group.voices" :key="voice.id" :value="voice.id">{{ voice.name }}</option>
-          </optgroup>
-        </select>
-        <p class="hint">由服务器离线合成普通话</p>
-        <label>语速 <output>{{ rate.toFixed(1) }}×</output>
-          <input v-model.number="rate" type="range" min="0.5" max="2" step="0.1">
-        </label>
-        <label>音量 <output>{{ Math.round(volume * 100) }}%</output>
-          <input v-model.number="volume" type="range" min="0" max="1" step="0.05">
-        </label>
-        <button class="primary" @click="play(false)" :disabled="state === 'starting' || !message.trim()">播放语音</button>
-      </section>
-      <section class="clone" aria-labelledby="clone-heading">
-        <h2 id="clone-heading">音色克隆</h2>
-        <div class="clone-fields">
-          <div>
-            <label class="heading" for="reference-audio">参考录音</label>
+      </nav>
+      <div v-show="mode === 'reading'" id="reading-panel" class="workspace" role="tabpanel" aria-labelledby="reading-tab">
+        <section class="editor">
+          <label class="heading" for="message">朗读文本</label>
+          <textarea id="message" v-model="message" :maxlength="maxMarkedSpeechLength" aria-describedby="reading-markup-hint" placeholder="输入你想朗读的文字"></textarea>
+          <p id="reading-markup-hint" class="hint">用【重:chong2】指定拼音和声调，用【停顿:300ms】在两字间插入停顿。</p>
+          <div class="editor-tools">
+            <button @click="message = sample">中文示例</button>
+            <span>{{ spokenTextLength(message) }} / {{ maxSpeechLength }}</span>
+          </div>
+        </section>
+        <section class="controls">
+          <label class="heading" for="voice">选择音色</label>
+          <select id="voice" v-model="selected">
+            <option v-for="voice in voices" :key="voice.id" :value="voice.id">
+              {{ voice.name }}（普通话）
+            </option>
+            <optgroup v-for="group in voiceGroups" :key="group.name" :label="group.name">
+              <option v-for="voice in group.voices" :key="voice.id" :value="voice.id">{{ voice.name }}</option>
+            </optgroup>
+          </select>
+          <p class="hint">由服务器离线合成普通话</p>
+          <label class="control-range">语速 <output>{{ rate.toFixed(1) }}×</output>
+            <input v-model.number="rate" type="range" min="0.5" max="2" step="0.1">
+          </label>
+          <label class="control-range">音量 <output>{{ Math.round(volume * 100) }}%</output>
+            <input v-model.number="volume" type="range" min="0" max="1" step="0.05">
+          </label>
+          <button class="primary" @click="play(false)" :disabled="state === 'starting' || !message.trim()">播放语音</button>
+        </section>
+      </div>
+      <div v-show="mode === 'clone'" id="clone-panel" class="workspace" role="tabpanel" aria-labelledby="clone-tab">
+        <section class="editor">
+          <label class="heading" for="clone-message">克隆朗读文本</label>
+          <textarea id="clone-message" v-model="cloneMessage" :maxlength="maxMarkedSpeechLength" aria-describedby="clone-pronunciation-hint" placeholder="输入要用参考音色朗读的文字"></textarea>
+          <p id="clone-pronunciation-hint" class="hint">【重:chong2】指定拼音和声调，1–4 表示一到四声，5 表示轻声。用「你【停顿:300ms】好」在两字间插入停顿。正文最多 200 字。</p>
+        </section>
+        <section class="controls">
+          <label class="heading" for="reference-audio">参考录音</label>
+          <label class="reference-drop" :class="{ dragging: referenceDragDepth > 0 }" for="reference-audio"
+            @dragenter.prevent="enterReference" @dragover.prevent @dragleave="leaveReference" @drop.prevent="dropReference">
             <input id="reference-audio" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" aria-describedby="reference-hint" @change="chooseReference">
-            <p id="reference-hint" class="hint">上传本人或已获授权的 MP3 或 PCM WAV，文件最大 10 MiB。长录音取开头最多 30 秒。</p>
-            <p v-if="referenceError" role="alert" class="hint">{{ referenceError }}</p>
-          </div>
-          <div>
-            <label class="heading" for="clone-message">克隆朗读文本</label>
-            <textarea id="clone-message" v-model="cloneMessage" :maxlength="maxMarkedSpeechLength" aria-describedby="clone-pronunciation-hint" placeholder="输入要用参考音色朗读的文字"></textarea>
-            <p id="clone-pronunciation-hint" class="hint">【重:chong2】指定拼音和声调，1–4 表示一到四声，5 表示轻声。用「你【停顿:300ms】好」在两字间插入停顿。正文最多 200 字。</p>
-            <button class="primary" @click="play(true)" :disabled="state === 'starting' || !referenceFile || !cloneMessage.trim()">生成并试听</button>
-          </div>
-        </div>
-      </section>
+            <strong>{{ referenceFile ? '拖入或点击更换录音' : '拖入录音，或点击选择' }}</strong>
+            <span v-if="referenceFile" class="reference-name" role="status">{{ referenceFile.name }}</span>
+          </label>
+          <p id="reference-hint" class="hint">选择本人或已获授权的 MP3 或 PCM WAV，最大 10 MiB，长录音取开头最多 30 秒。</p>
+          <p v-if="referenceError" class="hint reference-error" role="alert">{{ referenceError }}</p>
+          <label class="control-range">语速 <output>{{ cloneRate.toFixed(1) }}×</output>
+            <input v-model.number="cloneRate" type="range" min="0.5" max="2" step="0.1">
+          </label>
+          <label class="control-range">音量 <output>{{ Math.round(cloneVolume * 100) }}%</output>
+            <input v-model.number="cloneVolume" type="range" min="0" max="1" step="0.05">
+          </label>
+          <button class="primary" @click="play(true)" :disabled="state === 'starting' || !referenceFile || !cloneMessage.trim()">生成并试听</button>
+        </section>
+      </div>
       <footer>
         <button @click="togglePause" :disabled="state !== 'playing' && state !== 'paused'">{{ state === 'paused' ? '继续' : '暂停' }}</button>
         <button @click="stopPlayback" :disabled="state === 'idle'">停止</button>
