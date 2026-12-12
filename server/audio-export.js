@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const maxBytes = 10 * 1024 * 1024
+const portableFfmpeg = fileURLToPath(new URL('../.run/ffmpeg.exe', import.meta.url))
 const formats = {
   wav: { codec: 'pcm_s16le', type: 'audio/wav' },
   mp3: { codec: 'libmp3lame', type: 'audio/mpeg' },
@@ -40,7 +43,9 @@ export async function exportAudio(req, res) {
     // from FFmpeg and construct the WAV header after the full output arrives.
     const outputFormat = format === 'wav' ? 's16le' : 'mp3'
     const data = await new Promise((resolve, reject) => {
-      const ffmpeg = execFile(process.env.FFMPEG_PATH || 'ffmpeg', [
+      const executable = process.env.FFMPEG_PATH ||
+        (process.platform === 'win32' && existsSync(portableFfmpeg) ? portableFfmpeg : 'ffmpeg')
+      const ffmpeg = execFile(executable, [
         '-hide_banner', '-loglevel', 'error',
         '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', 'pipe:0',
         '-af', 'atempo=' + speed, '-c:a', codec, '-f', outputFormat, 'pipe:1',
