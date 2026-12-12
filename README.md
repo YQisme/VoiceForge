@@ -77,6 +77,8 @@ HF_HOME="$PWD/models/hf-cache" yarn dev
 - **1 仅文本朗读**。安装项目依赖和现有朗读模型。
 - **2 文本朗读＋音色克隆**。额外安装 PyTorch、XTTS-v2 和 WAV/MP3 导出所需的 FFmpeg。已有支持 MP3 编码的 FFmpeg 会直接复用。
 
+完整版会检测 NVIDIA GPU 和驱动。符合 CUDA 12.8 要求时，安装 CUDA 版 PyTorch 和 Torchaudio，并运行 CUDA 运算验证。检测不到兼容的 NVIDIA GPU，或 CUDA 安装、验证失败时，使用 CPU 版。CUDA 版自带推理所需的运行时，无需另外安装 CUDA Toolkit。
+
 也可在命令行执行 `install.bat tts` 或 `install.bat full`。安装时会停止由启动脚本开启的服务，并复用已安装的依赖和模型。以后需要音色克隆时，重新运行并选择完整版即可。
 
 安装 Node.js 和项目依赖后，双击 `start.bat` 启动。窗口会显示启动结果，按任意键关闭窗口后，服务仍在后台运行。本机可打开 `http://localhost:5173/`，其他设备使用服务器的局域网 IP 和 5173 端口。双击 `stop.bat` 关闭由启动脚本创建的服务及其语音进程。运行日志位于 `.run/vite.log` 和 `.run/vite-error.log`。

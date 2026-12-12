@@ -22,6 +22,52 @@ function Get-Application([string] $Name) {
         Select-Object -First 1).Source
 }
 
+function Test-NvidiaCuda {
+    $nvidiaSmi = Get-Application 'nvidia-smi.exe'
+    if (-not $nvidiaSmi) {
+        $nvidiaSmi = Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+        if (-not (Test-Path -LiteralPath $nvidiaSmi -PathType Leaf)) { return $false }
+    }
+
+    try {
+        $gpus = & $nvidiaSmi '--query-gpu=driver_version,compute_cap' '--format=csv,noheader,nounits' 2>$null
+        if ($LASTEXITCODE -ne 0) { return $false }
+    } catch {
+        return $false
+    }
+
+    foreach ($gpu in $gpus) {
+        if ($gpu -match '^\s*(\d+\.\d+),\s*(\d+\.\d+)\s*$' -and
+            [version]$Matches[1] -ge [version]'572.61' -and
+            [version]$Matches[2] -ge [version]'5.0') {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Install-PyTorch([string] $Variant) {
+    Write-Host "Installing PyTorch and Torchaudio ($Variant)"
+    Invoke-Checked $python @('-m', 'pip', 'install', '--no-compile',
+        '--index-url', "https://download.pytorch.org/whl/$Variant",
+        "torch==2.8.0+$Variant", "torchaudio==2.8.0+$Variant")
+}
+
+function Install-ClonePyTorch {
+    if (Test-NvidiaCuda) {
+        try {
+            Install-PyTorch 'cu128'
+            # Run a kernel on the same default device as the XTTS worker.
+            $cudaCheck = "import torch, torchaudio; torch.ones(1, device='cuda').add_(1); torch.cuda.synchronize(); print(torch.cuda.get_device_name())"
+            Invoke-Checked $python @('-c', $cudaCheck)
+            return
+        } catch {
+            Write-Warning "CUDA installation or validation failed. Installing CPU wheels. $($_.Exception.Message)"
+        }
+    }
+    Install-PyTorch 'cpu'
+}
+
 function Test-ModelFiles([string] $Directory, [string[]] $Names) {
     foreach ($name in $Names) {
         $path = Join-Path $Directory $name
@@ -126,7 +172,8 @@ try {
     }
     $packages = @('piper-tts[zh]', 'pypinyin', 'cn2an', 'sherpa-onnx', 'transformers==4.57.6')
     if ($Mode -eq 'full') {
-        $packages += @('torch==2.8.0', 'torchaudio==2.8.0', 'coqui-tts[zh]==0.28.0', 'six')
+        Install-ClonePyTorch
+        $packages += @('coqui-tts[zh]==0.28.0', 'six')
     }
     Invoke-Checked $python (@('-m', 'pip', 'install', '--no-compile') + $packages)
 

@@ -1,4 +1,5 @@
 import io
+import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -43,6 +44,8 @@ class CloneVoice:
         self.model.load_checkpoint(config, checkpoint_dir=str(model_dir), eval=True)
         if use_cuda:
             self.model.cuda()
+        device = torch.cuda.get_device_name() if use_cuda else "CPU"
+        print(f"XTTS-v2 inference device: {device}", file=sys.stderr, flush=True)
 
     def synthesize(self, text, reference, speed):
         import numpy as np
